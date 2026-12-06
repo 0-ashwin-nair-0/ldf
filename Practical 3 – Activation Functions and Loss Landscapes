@@ -1,0 +1,138 @@
+QUESTION:
+Compare Sigmoid, Tanh, ReLU and Leaky ReLU in training speed/convergence. Visualize loss surfaces for different activations.
+
+REQUIREMENTS:
+Python, NumPy, Matplotlib, scikit-learn, Jupyter Notebook.
+
+INSTALLATION COMMAND:
+pip install numpy matplotlib scikit-learn
+
+PYTHON CODE:
+
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.datasets import make_moons
+
+# 1. Create dataset
+X, y = make_moons(n_samples=400, noise=0.2, random_state=42)
+y = y.reshape(-1, 1)
+
+# 2. Activation functions
+def sigmoid(z):
+    z = np.clip(z, -500, 500)
+    return 1.0 / (1.0 + np.exp(-z))
+
+activations = {
+    "Sigmoid": (
+        sigmoid,
+        lambda z, a: a * (1 - a)
+    ),
+    "Tanh": (
+        np.tanh,
+        lambda z, a: 1 - a ** 2
+    ),
+    "ReLU": (
+        lambda z: np.maximum(0, z),
+        lambda z, a: (z > 0).astype(float)
+    ),
+    "Leaky ReLU": (
+        lambda z: np.where(z > 0, z, 0.01 * z),
+        lambda z, a: np.where(z > 0, 1.0, 0.01)
+    )
+}
+
+# 3. MLP model
+class MLP:
+    def __init__(self, activation_name, seed=42):
+        rng = np.random.default_rng(seed)
+        self.activation, self.activation_derivative = activations[activation_name]
+
+        self.W1 = rng.normal(0, np.sqrt(2 / 2), (2, 16))
+        self.b1 = np.zeros((1, 16))
+        self.W2 = rng.normal(0, np.sqrt(2 / 16), (16, 1))
+        self.b2 = np.zeros((1, 1))
+
+    def train(self, learning_rate=0.05, epochs=300):
+        losses = []
+
+        for _ in range(epochs):
+            z1 = X @ self.W1 + self.b1
+            a1 = self.activation(z1)
+
+            z2 = a1 @ self.W2 + self.b2
+            a2 = sigmoid(z2)
+
+            loss = -np.mean(
+                y * np.log(a2 + 1e-8)
+                + (1 - y) * np.log(1 - a2 + 1e-8)
+            )
+            losses.append(loss)
+
+            dz2 = a2 - y
+            dz1 = (dz2 @ self.W2.T) * self.activation_derivative(z1, a1)
+
+            self.W2 -= learning_rate * (a1.T @ dz2) / len(X)
+            self.b2 -= learning_rate * np.mean(dz2, axis=0, keepdims=True)
+            self.W1 -= learning_rate * (X.T @ dz1) / len(X)
+            self.b1 -= learning_rate * np.mean(dz1, axis=0, keepdims=True)
+
+        return losses
+
+# 4. Compare convergence
+for name in activations:
+    model = MLP(name)
+    plt.plot(model.train(), label=name)
+
+plt.title("Convergence Speed")
+plt.xlabel("Epoch")
+plt.ylabel("Loss")
+plt.legend()
+plt.grid(True)
+plt.show()
+
+# 5. Visualize loss surfaces
+def plot_loss_surface(activation_name):
+    model = MLP(activation_name)
+    rng = np.random.default_rng(42)
+
+    direction_1 = rng.normal(size=model.W1.shape)
+    direction_2 = rng.normal(size=model.W1.shape)
+
+    grid = np.linspace(-3, 3, 30)
+    a_grid, b_grid = np.meshgrid(grid, grid)
+    loss_surface = np.zeros_like(a_grid)
+
+    for i in range(len(grid)):
+        for j in range(len(grid)):
+            W1_test = (
+                model.W1
+                + a_grid[i, j] * direction_1
+                + b_grid[i, j] * direction_2
+            )
+
+            z1 = X @ W1_test + model.b1
+            a1 = model.activation(z1)
+            a2 = sigmoid(a1 @ model.W2 + model.b2)
+
+            loss_surface[i, j] = -np.mean(
+                y * np.log(a2 + 1e-8)
+                + (1 - y) * np.log(1 - a2 + 1e-8)
+            )
+
+    figure = plt.figure(figsize=(6, 4))
+    axis = figure.add_subplot(111, projection="3d")
+    axis.plot_surface(a_grid, b_grid, loss_surface, cmap="viridis")
+    axis.set_title(f"Loss Surface: {activation_name}")
+    axis.set_xlabel("Direction 1")
+    axis.set_ylabel("Direction 2")
+    axis.set_zlabel("Loss")
+    plt.show()
+
+plot_loss_surface("Sigmoid")
+plot_loss_surface("ReLU")
+
+HOW TO RUN IN VS CODE:
+Save as lab3.py and run: python lab3.py
+
+HOW TO RUN IN JUPYTER:
+Start Jupyter, create a Python notebook, paste the code into a code cell and press Shift + Enter.
