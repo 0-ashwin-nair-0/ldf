@@ -1,0 +1,154 @@
+QUESTION:
+Title: Recurrent Neural Networks (RNNs) and LSTM.
+
+The PDF's task sentence repeats Practical 5's CNN regularization question. However, its title and supplied code are about RNNs and LSTMs.
+
+REQUIREMENTS:
+Python, PyTorch, Matplotlib, Jupyter Notebook.
+
+INSTALLATION COMMAND:
+pip install torch matplotlib
+
+PYTHON CODE:
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import matplotlib.pyplot as plt
+
+# 1. Prepare character-level text dataset
+text = (
+    "deep learning with recurrent neural networks and long short term memory "
+    "networks "
+) * 10
+
+characters = sorted(set(text))
+char_to_index = {char: index for index, char in enumerate(characters)}
+index_to_char = {index: char for char, index in char_to_index.items()}
+
+vocabulary_size = len(characters)
+sequence_length = 25
+
+X = torch.tensor([
+    [char_to_index[char] for char in text[i:i + sequence_length]]
+    for i in range(len(text) - sequence_length)
+], dtype=torch.long)
+
+Y = torch.tensor([
+    [char_to_index[char] for char in text[i + 1:i + sequence_length + 1]]
+    for i in range(len(text) - sequence_length)
+], dtype=torch.long)
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+# 2. RNN and LSTM model
+class CharacterLanguageModel(nn.Module):
+    def __init__(self, cell_type="rnn", hidden_size=64):
+        super().__init__()
+
+        self.embedding = nn.Embedding(vocabulary_size, 32)
+
+        if cell_type.lower() == "rnn":
+            self.recurrent_layer = nn.RNN(
+                32, hidden_size, batch_first=True
+            )
+        elif cell_type.lower() == "lstm":
+            self.recurrent_layer = nn.LSTM(
+                32, hidden_size, batch_first=True
+            )
+        else:
+            raise ValueError("cell_type must be rnn or lstm")
+
+        self.output_layer = nn.Linear(hidden_size, vocabulary_size)
+
+    def forward(self, x):
+        embedded = self.embedding(x)
+        output, _ = self.recurrent_layer(embedded)
+        return self.output_layer(output)
+
+# 3. Train model
+def train_model(model, epochs=150):
+    optimizer = optim.Adam(model.parameters(), lr=0.01)
+    loss_function = nn.CrossEntropyLoss()
+    losses = []
+
+    inputs = X.to(device)
+    targets = Y.to(device)
+
+    for epoch in range(epochs):
+        model.train()
+        optimizer.zero_grad()
+
+        outputs = model(inputs)
+
+        loss = loss_function(
+            outputs.reshape(-1, vocabulary_size),
+            targets.reshape(-1)
+        )
+
+        loss.backward()
+        optimizer.step()
+        losses.append(loss.item())
+
+    return losses
+
+# 4. Generate text
+def generate_text(model, seed="deep ", number_of_characters=50):
+    model.eval()
+
+    input_sequence = torch.tensor(
+        [[char_to_index[char] for char in seed]],
+        dtype=torch.long,
+        device=device
+    )
+
+    generated_text = seed
+
+    with torch.no_grad():
+        for _ in range(number_of_characters):
+            output = model(input_sequence)
+            next_index = output[:, -1, :].argmax(dim=1).item()
+
+            generated_text += index_to_char[next_index]
+
+            next_character = torch.tensor(
+                [[next_index]], dtype=torch.long, device=device
+            )
+
+            input_sequence = torch.cat(
+                [input_sequence, next_character], dim=1
+            )[:, -sequence_length:]
+
+    return generated_text
+
+# 5. Train and compare RNN and LSTM
+rnn_model = CharacterLanguageModel("rnn").to(device)
+lstm_model = CharacterLanguageModel("lstm").to(device)
+
+rnn_losses = train_model(rnn_model)
+lstm_losses = train_model(lstm_model)
+
+print("RNN Generated Text:")
+print(generate_text(rnn_model))
+
+print("\nLSTM Generated Text:")
+print(generate_text(lstm_model))
+
+# 6. Plot training losses
+plt.figure(figsize=(8, 4))
+plt.plot(rnn_losses, label="Vanilla RNN")
+plt.plot(lstm_losses, label="LSTM")
+
+plt.title("RNN vs LSTM Training Loss")
+plt.xlabel("Epoch")
+plt.ylabel("Loss")
+plt.legend()
+plt.grid(True)
+plt.tight_layout()
+plt.show()
+
+HOW TO RUN IN VS CODE:
+Save as lab6.py and run: python lab6.py
+
+HOW TO RUN IN JUPYTER:
+Start Jupyter, create a Python notebook, paste the code into a code cell and press Shift + Enter.
