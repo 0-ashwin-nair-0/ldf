@@ -1,0 +1,151 @@
+QUESTION:
+Implement encoder/decoder with the reparameterization trick. Generate new samples and inspect the learned latent manifold.
+
+REQUIREMENTS:
+Python, NumPy, PyTorch, Torchvision, Matplotlib, Jupyter Notebook.
+
+INSTALLATION COMMAND:
+pip install numpy torch torchvision matplotlib
+
+PYTHON CODE:
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torchvision
+import torchvision.transforms as transforms
+import matplotlib.pyplot as plt
+
+# 1. Load MNIST dataset
+train_dataset = torchvision.datasets.MNIST(
+    root="./data",
+    train=True,
+    download=True,
+    transform=transforms.ToTensor()
+)
+
+train_loader = torch.utils.data.DataLoader(
+    train_dataset, batch_size=128, shuffle=True
+)
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+# 2. Define Variational Autoencoder
+class VAE(nn.Module):
+    def __init__(self):
+        super().__init__()
+
+        self.encoder = nn.Sequential(
+            nn.Flatten(),
+            nn.Linear(784, 256),
+            nn.ReLU()
+        )
+
+        self.mean_layer = nn.Linear(256, 2)
+        self.log_variance_layer = nn.Linear(256, 2)
+
+        self.decoder = nn.Sequential(
+            nn.Linear(2, 256),
+            nn.ReLU(),
+            nn.Linear(256, 784),
+            nn.Sigmoid()
+        )
+
+    def forward(self, images):
+        hidden = self.encoder(images)
+
+        mean = self.mean_layer(hidden)
+        log_variance = self.log_variance_layer(hidden)
+
+        standard_deviation = torch.exp(0.5 * log_variance)
+        noise = torch.randn_like(standard_deviation)
+
+        latent = mean + noise * standard_deviation
+        reconstruction = self.decoder(latent)
+
+        return reconstruction, mean, log_variance
+
+# 3. VAE loss function
+def vae_loss(reconstruction, original, mean, log_variance):
+    reconstruction_loss = nn.functional.binary_cross_entropy(
+        reconstruction,
+        original.view(-1, 784),
+        reduction="sum"
+    )
+
+    kl_divergence = -0.5 * torch.sum(
+        1 + log_variance - mean.pow(2) - log_variance.exp()
+    )
+
+    return reconstruction_loss + kl_divergence
+
+# 4. Train VAE
+model = VAE().to(device)
+optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
+
+epochs = 10
+
+for epoch in range(epochs):
+    model.train()
+    total_loss = 0.0
+
+    for images, _ in train_loader:
+        images = images.to(device)
+
+        optimizer.zero_grad()
+
+        reconstruction, mean, log_variance = model(images)
+
+        loss = vae_loss(
+            reconstruction, images, mean, log_variance
+        )
+
+        loss.backward()
+        optimizer.step()
+
+        total_loss += loss.item()
+
+    print(
+        f"Epoch {epoch + 1}/{epochs} "
+        f"Loss: {total_loss / len(train_loader.dataset):.4f}"
+    )
+
+# 5. Generate samples from latent space
+model.eval()
+
+latent_values = np.linspace(-3, 3, 15)
+image_grid = np.zeros((28 * 15, 28 * 15))
+
+with torch.no_grad():
+    for row, y_value in enumerate(latent_values):
+        for column, x_value in enumerate(latent_values):
+
+            latent = torch.tensor(
+                [[x_value, y_value]],
+                dtype=torch.float32,
+                device=device
+            )
+
+            generated_image = model.decoder(latent)
+            image = generated_image.cpu().numpy().reshape(28, 28)
+
+            top = (14 - row) * 28
+            left = column * 28
+
+            image_grid[top:top + 28, left:left + 28] = image
+
+plt.figure(figsize=(7, 7))
+plt.imshow(image_grid, cmap="gray")
+plt.title("Generated MNIST Samples from VAE Latent Space")
+plt.axis("off")
+plt.tight_layout()
+plt.show()
+
+HOW TO RUN IN VS CODE:
+Save as lab8.py and run: python lab8.py
+
+HOW TO RUN IN JUPYTER:
+Start Jupyter, create a Python notebook, paste the code into a code cell and press Shift + Enter.
+
+NOTE:
+MNIST downloads automatically the first time. Internet is required.
