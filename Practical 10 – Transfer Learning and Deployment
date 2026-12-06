@@ -1,0 +1,156 @@
+QUESTION:
+Fine-tune a pretrained model (e.g., VGG16/ResNet50) on a small custom dataset. Export the trained model and deploy via a simple Flask or TensorFlow Lite API.
+
+REQUIREMENTS:
+Python, PyTorch, Torchvision, Flask, Pillow.
+
+INSTALLATION COMMAND:
+pip install torch torchvision flask pillow
+
+PYTHON CODE:
+
+import io
+
+import torch
+import torch.nn as nn
+import torchvision as tv
+import torchvision.transforms as transforms
+from flask import Flask, jsonify, request
+from PIL import Image
+
+# 1. Select device and load pretrained ResNet18
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+weights = tv.models.ResNet18_Weights.DEFAULT
+model = tv.models.resnet18(weights=weights)
+
+# Freeze pretrained layers
+for parameter in model.parameters():
+    parameter.requires_grad = False
+
+# Replace final classification layer
+model.fc = nn.Linear(model.fc.in_features, 2)
+model = model.to(device)
+
+# 2. Create demonstration dataset
+images = torch.randn(100, 3, 224, 224)
+labels = torch.randint(0, 2, (100,))
+
+dataset = torch.utils.data.TensorDataset(images, labels)
+
+data_loader = torch.utils.data.DataLoader(
+    dataset, batch_size=16, shuffle=True
+)
+
+optimizer = torch.optim.Adam(model.fc.parameters(), lr=1e-3)
+criterion = nn.CrossEntropyLoss()
+
+# 3. Train the model
+model.train()
+epochs = 2
+
+for epoch in range(epochs):
+    total_loss = 0.0
+
+    for batch_images, batch_labels in data_loader:
+        batch_images = batch_images.to(device)
+        batch_labels = batch_labels.to(device)
+
+        optimizer.zero_grad()
+
+        outputs = model(batch_images)
+        loss = criterion(outputs, batch_labels)
+
+        loss.backward()
+        optimizer.step()
+
+        total_loss += loss.item()
+
+    print(
+        f"Epoch {epoch + 1}/{epochs} - "
+        f"Average Loss: {total_loss / len(data_loader):.4f}"
+    )
+
+# 4. Save trained model
+model.eval()
+
+example_input = torch.randn(1, 3, 224, 224, device=device)
+traced_model = torch.jit.trace(model, example_input)
+traced_model.save("model.pt")
+
+print("Model saved as model.pt")
+
+# 5. Create Flask application
+app = Flask(__name__)
+
+CLASS_NAMES = ["class_0", "class_1"]
+
+image_transform = transforms.Compose([
+    transforms.Resize((224, 224)),
+    transforms.ToTensor(),
+    transforms.Normalize(
+        mean=[0.485, 0.456, 0.406],
+        std=[0.229, 0.224, 0.225]
+    )
+])
+
+# 6. Homepage
+@app.route("/", methods=["GET"])
+def home():
+    return "ResNet18 Image Classification API is Running Successfully!"
+
+# 7. Image prediction API
+@app.route("/predict", methods=["POST"])
+def predict():
+
+    if "file" not in request.files:
+        return jsonify({"error": "No image file was provided"}), 400
+
+    try:
+        image_bytes = request.files["file"].read()
+
+        image = Image.open(
+            io.BytesIO(image_bytes)
+        ).convert("RGB")
+
+        input_tensor = image_transform(image).unsqueeze(0).to(device)
+
+        with torch.no_grad():
+            output = traced_model(input_tensor)
+            predicted_index = torch.argmax(output, dim=1).item()
+
+        return jsonify({
+            "class_id": predicted_index,
+            "label": CLASS_NAMES[predicted_index]
+        })
+
+    except Exception as error:
+        return jsonify({"error": str(error)}), 400
+
+# 8. Start Flask server
+if __name__ == "__main__":
+    print("Flask API is running at http://127.0.0.1:5000")
+
+    app.run(
+        host="127.0.0.1",
+        port=5000,
+        debug=False
+    )
+
+HOW TO RUN IN VS CODE:
+1. Save as lab10.py.
+2. Open VS Code terminal.
+3. Run: python lab10.py
+4. The Flask server starts at http://127.0.0.1:5000
+
+HOW TO RUN IN JUPYTER:
+1. Start Jupyter using: jupyter notebook
+2. Create a new Python notebook.
+3. Paste the code into a code cell.
+4. Press Shift + Enter.
+
+IMPORTANT NOTES:
+1. This is the replacement Practical 10 code you supplied.
+2. It uses randomly generated demonstration data, not a real labelled image dataset.
+3. The pretrained ResNet18 weights download automatically, so internet is required the first time.
+4. The Flask server is a long-running process. For Jupyter, it is generally easier to run this practical as a .py file in VS Code.
