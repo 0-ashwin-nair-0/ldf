@@ -1,0 +1,185 @@
+QUESTION:
+Code forward/backward passes for MLP and experiment with SGD, Momentum, and Adam optimizers on MNIST.
+
+REQUIREMENTS:
+Python, NumPy, Matplotlib, PyTorch, Torchvision, Jupyter Notebook.
+
+INSTALLATION COMMAND (RUN IN VS CODE TERMINAL):
+pip install numpy matplotlib torch torchvision
+
+PYTHON CODE:
+
+import numpy as np
+import matplotlib.pyplot as plt
+from torchvision.datasets import MNIST
+
+# 1. Load MNIST data
+train_dataset = MNIST("./data", train=True, download=True)
+test_dataset = MNIST("./data", train=False, download=True)
+
+X_train = train_dataset.data.numpy().reshape(-1, 784).astype(np.float32) / 255.0
+y_train = np.eye(10, dtype=np.float32)[train_dataset.targets.numpy()]
+
+X_test = test_dataset.data.numpy().reshape(-1, 784).astype(np.float32) / 255.0
+y_test = test_dataset.targets.numpy()
+
+# 2. MLP with forward and backward propagation
+class MLP:
+    def __init__(self, input_dim=784, hidden_dim=128, output_dim=10, seed=42):
+        rng = np.random.default_rng(seed)
+        self.params = {
+            "W1": rng.normal(0, np.sqrt(2 / input_dim), (input_dim, hidden_dim)),
+            "b1": np.zeros((1, hidden_dim)),
+            "W2": rng.normal(0, np.sqrt(2 / hidden_dim), (hidden_dim, output_dim)),
+            "b2": np.zeros((1, output_dim))
+        }
+
+    def forward(self, X):
+        self.z1 = X @ self.params["W1"] + self.params["b1"]
+        self.a1 = np.maximum(0, self.z1)
+
+        logits = self.a1 @ self.params["W2"] + self.params["b2"]
+        logits -= np.max(logits, axis=1, keepdims=True)
+
+        exp_logits = np.exp(logits)
+        self.a2 = exp_logits / np.sum(exp_logits, axis=1, keepdims=True)
+        return self.a2
+
+    def backward(self, X, y):
+        batch_size = len(X)
+        dz2 = self.a2 - y
+
+        dW2 = (self.a1.T @ dz2) / batch_size
+        db2 = np.sum(dz2, axis=0, keepdims=True) / batch_size
+
+        dz1 = (dz2 @ self.params["W2"].T) * (self.z1 > 0)
+        dW1 = (X.T @ dz1) / batch_size
+        db1 = np.sum(dz1, axis=0, keepdims=True) / batch_size
+
+        return {"W1": dW1, "b1": db1, "W2": dW2, "b2": db2}
+
+# 3. SGD optimizer
+class SGD:
+    def __init__(self, learning_rate=0.1):
+        self.learning_rate = learning_rate
+
+    def update(self, params, gradients):
+        for key in params:
+            params[key] -= self.learning_rate * gradients[key]
+
+# 4. Momentum optimizer
+class Momentum:
+    def __init__(self, learning_rate=0.01, beta=0.9):
+        self.learning_rate = learning_rate
+        self.beta = beta
+        self.velocity = {}
+
+    def update(self, params, gradients):
+        if not self.velocity:
+            self.velocity = {
+                key: np.zeros_like(value) for key, value in params.items()
+            }
+
+        for key in params:
+            self.velocity[key] = (
+                self.beta * self.velocity[key]
+                + self.learning_rate * gradients[key]
+            )
+            params[key] -= self.velocity[key]
+
+# 5. Adam optimizer
+class Adam:
+    def __init__(self, learning_rate=0.001, beta1=0.9, beta2=0.999):
+        self.learning_rate = learning_rate
+        self.beta1 = beta1
+        self.beta2 = beta2
+        self.first_moment = {}
+        self.second_moment = {}
+        self.step_count = 0
+
+    def update(self, params, gradients):
+        if not self.first_moment:
+            self.first_moment = {
+                key: np.zeros_like(value) for key, value in params.items()
+            }
+            self.second_moment = {
+                key: np.zeros_like(value) for key, value in params.items()
+            }
+
+        self.step_count += 1
+
+        for key in params:
+            self.first_moment[key] = (
+                self.beta1 * self.first_moment[key]
+                + (1 - self.beta1) * gradients[key]
+            )
+            self.second_moment[key] = (
+                self.beta2 * self.second_moment[key]
+                + (1 - self.beta2) * gradients[key] ** 2
+            )
+
+            m_hat = self.first_moment[key] / (1 - self.beta1 ** self.step_count)
+            v_hat = self.second_moment[key] / (1 - self.beta2 ** self.step_count)
+
+            params[key] -= (
+                self.learning_rate * m_hat / (np.sqrt(v_hat) + 1e-8)
+            )
+
+# 6. Train and compare optimizers
+optimizers = {
+    "SGD": SGD(),
+    "Momentum": Momentum(),
+    "Adam": Adam()
+}
+
+for name, optimizer in optimizers.items():
+    model = MLP()
+    losses = []
+
+    for epoch in range(5):
+        indices = np.random.permutation(len(X_train))
+        X_shuffled = X_train[indices]
+        y_shuffled = y_train[indices]
+        epoch_loss = 0.0
+
+        for i in range(0, len(X_train), 128):
+            xb = X_shuffled[i:i + 128]
+            yb = y_shuffled[i:i + 128]
+
+            predictions = model.forward(xb)
+            loss = -np.mean(
+                np.sum(yb * np.log(predictions + 1e-8), axis=1)
+            )
+
+            gradients = model.backward(xb, yb)
+            optimizer.update(model.params, gradients)
+            epoch_loss += loss * len(xb)
+
+        losses.append(epoch_loss / len(X_train))
+
+    predictions = np.argmax(model.forward(X_test), axis=1)
+    accuracy = np.mean(predictions == y_test) * 100
+
+    print(f"{name} Test Accuracy: {accuracy:.2f}%")
+    plt.plot(range(1, 6), losses, label=name)
+
+plt.xlabel("Epoch")
+plt.ylabel("Training Loss")
+plt.title("Optimizer Comparison on MNIST")
+plt.legend()
+plt.grid(True)
+plt.show()
+
+HOW TO RUN IN VS CODE:
+1. Save the code as lab2.py.
+2. Open the terminal.
+3. Run: python lab2.py
+
+HOW TO RUN IN JUPYTER:
+1. Start Jupyter using: jupyter notebook
+2. Create a Python notebook.
+3. Paste the code into a code cell.
+4. Press Shift + Enter.
+
+NOTE:
+MNIST downloads automatically on the first run. Internet is required for downloading.
