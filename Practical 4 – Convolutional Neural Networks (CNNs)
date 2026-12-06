@@ -1,0 +1,148 @@
+QUESTION:
+Build a small CNN (convolution → pooling → fully connected layer) in PyTorch or TensorFlow. Train and evaluate it on CIFAR-10 and plot training/validation curves.
+
+REQUIREMENTS:
+Python, PyTorch, Torchvision, Matplotlib, Jupyter Notebook.
+
+INSTALLATION COMMAND:
+pip install torch torchvision matplotlib
+
+PYTHON CODE:
+
+import torch
+import torch.nn as nn
+import torch.optim as optim
+import torchvision
+import torchvision.transforms as transforms
+import matplotlib.pyplot as plt
+
+# 1. Dataset and data loaders
+transform = transforms.Compose([
+    transforms.ToTensor(),
+    transforms.Normalize((0.5, 0.5, 0.5), (0.5, 0.5, 0.5))
+])
+
+train_dataset = torchvision.datasets.CIFAR10(
+    root="./data", train=True, download=True, transform=transform
+)
+
+test_dataset = torchvision.datasets.CIFAR10(
+    root="./data", train=False, download=True, transform=transform
+)
+
+train_loader = torch.utils.data.DataLoader(
+    train_dataset, batch_size=64, shuffle=True
+)
+
+test_loader = torch.utils.data.DataLoader(
+    test_dataset, batch_size=64, shuffle=False
+)
+
+# 2. CNN architecture
+class SmallCNN(nn.Module):
+    def __init__(self):
+        super().__init__()
+
+        self.network = nn.Sequential(
+            nn.Conv2d(3, 16, kernel_size=3, padding=1),
+            nn.ReLU(),
+            nn.MaxPool2d(kernel_size=2, stride=2),
+            nn.Flatten(),
+            nn.Linear(16 * 16 * 16, 128),
+            nn.ReLU(),
+            nn.Linear(128, 10)
+        )
+
+    def forward(self, x):
+        return self.network(x)
+
+# 3. Training setup
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+model = SmallCNN().to(device)
+
+criterion = nn.CrossEntropyLoss()
+optimizer = optim.Adam(model.parameters(), lr=0.001)
+
+train_losses = []
+validation_accuracies = []
+epochs = 5
+
+# 4. Training and validation
+for epoch in range(epochs):
+    model.train()
+    running_loss = 0.0
+
+    for images, labels in train_loader:
+        images = images.to(device)
+        labels = labels.to(device)
+
+        optimizer.zero_grad()
+        outputs = model(images)
+        loss = criterion(outputs, labels)
+        loss.backward()
+        optimizer.step()
+
+        running_loss += loss.item()
+
+    average_loss = running_loss / len(train_loader)
+    train_losses.append(average_loss)
+
+    model.eval()
+    correct = 0
+    total = 0
+
+    with torch.no_grad():
+        for images, labels in test_loader:
+            images = images.to(device)
+            labels = labels.to(device)
+
+            predictions = model(images).argmax(dim=1)
+            correct += (predictions == labels).sum().item()
+            total += labels.size(0)
+
+    accuracy = 100 * correct / total
+    validation_accuracies.append(accuracy)
+
+    print(
+        f"Epoch {epoch + 1}/{epochs} "
+        f"Loss: {average_loss:.4f} "
+        f"Accuracy: {accuracy:.2f}%"
+    )
+
+# 5. Plot training loss and accuracy
+figure, loss_axis = plt.subplots(figsize=(8, 4))
+
+loss_axis.plot(
+    range(1, epochs + 1),
+    train_losses,
+    marker="o",
+    label="Training Loss"
+)
+
+loss_axis.set_xlabel("Epoch")
+loss_axis.set_ylabel("Loss")
+loss_axis.legend(loc="upper left")
+
+accuracy_axis = loss_axis.twinx()
+accuracy_axis.plot(
+    range(1, epochs + 1),
+    validation_accuracies,
+    marker="s",
+    label="Validation Accuracy"
+)
+
+accuracy_axis.set_ylabel("Accuracy (%)")
+accuracy_axis.legend(loc="upper right")
+
+plt.title("CIFAR-10 CNN Training Results")
+plt.tight_layout()
+plt.show()
+
+HOW TO RUN IN VS CODE:
+Save as lab4.py and run: python lab4.py
+
+HOW TO RUN IN JUPYTER:
+Start Jupyter, create a Python notebook, paste the code into a code cell and press Shift + Enter.
+
+NOTE:
+CIFAR-10 downloads automatically the first time. Internet is required.
