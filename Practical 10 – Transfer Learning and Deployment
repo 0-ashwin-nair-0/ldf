@@ -2,155 +2,149 @@ QUESTION:
 Fine-tune a pretrained model (e.g., VGG16/ResNet50) on a small custom dataset. Export the trained model and deploy via a simple Flask or TensorFlow Lite API.
 
 REQUIREMENTS:
-Python, PyTorch, Torchvision, Flask, Pillow.
+1. Python
+2. PyTorch
+3. Torchvision
+4. Flask
+5. Pillow
+6. Jupyter Notebook (optional, if executing in Jupyter)
 
 INSTALLATION COMMAND:
+Run this command in the VS Code terminal or Jupyter Notebook:
+
 pip install torch torchvision flask pillow
 
 PYTHON CODE:
 
 import io
-
 import torch
 import torch.nn as nn
 import torchvision as tv
-import torchvision.transforms as transforms
-from flask import Flask, jsonify, request
+import torchvision.transforms as T
+from flask import Flask, request, jsonify
 from PIL import Image
 
-# 1. Select device and load pretrained ResNet18
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+# 1. Fine-Tune Pretrained ResNet18
+device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
-weights = tv.models.ResNet18_Weights.DEFAULT
-model = tv.models.resnet18(weights=weights)
+model = tv.models.resnet18(
+    weights=tv.models.ResNet18_Weights.DEFAULT
+)
 
-# Freeze pretrained layers
-for parameter in model.parameters():
-    parameter.requires_grad = False
+for p in model.parameters():
+    p.requires_grad = False
 
-# Replace final classification layer
 model.fc = nn.Linear(model.fc.in_features, 2)
 model = model.to(device)
 
-# 2. Create demonstration dataset
-images = torch.randn(100, 3, 224, 224)
-labels = torch.randint(0, 2, (100,))
+# Synthetic Data (Replace X, y with a real dataset if needed)
+X = torch.randn(100, 3, 224, 224)
+y = torch.randint(0, 2, (100,))
 
-dataset = torch.utils.data.TensorDataset(images, labels)
-
-data_loader = torch.utils.data.DataLoader(
-    dataset, batch_size=16, shuffle=True
+ld = torch.utils.data.DataLoader(
+    torch.utils.data.TensorDataset(X, y),
+    batch_size=16
 )
 
-optimizer = torch.optim.Adam(model.fc.parameters(), lr=1e-3)
-criterion = nn.CrossEntropyLoss()
+opt = torch.optim.Adam(model.fc.parameters(), lr=1e-3)
+crit = nn.CrossEntropyLoss()
 
-# 3. Train the model
 model.train()
-epochs = 2
 
-for epoch in range(epochs):
-    total_loss = 0.0
+for _ in range(2):
+    for x_b, y_b in ld:
+        x_b = x_b.to(device)
+        y_b = y_b.to(device)
 
-    for batch_images, batch_labels in data_loader:
-        batch_images = batch_images.to(device)
-        batch_labels = batch_labels.to(device)
-
-        optimizer.zero_grad()
-
-        outputs = model(batch_images)
-        loss = criterion(outputs, batch_labels)
-
+        opt.zero_grad()
+        loss = crit(model(x_b), y_b)
         loss.backward()
-        optimizer.step()
+        opt.step()
 
-        total_loss += loss.item()
-
-    print(
-        f"Epoch {epoch + 1}/{epochs} - "
-        f"Average Loss: {total_loss / len(data_loader):.4f}"
-    )
-
-# 4. Save trained model
+# 2. Export to TorchScript
 model.eval()
 
-example_input = torch.randn(1, 3, 224, 224, device=device)
-traced_model = torch.jit.trace(model, example_input)
+traced_model = torch.jit.trace(
+    model,
+    torch.randn(1, 3, 224, 224).to(device)
+)
+
 traced_model.save("model.pt")
 
-print("Model saved as model.pt")
-
-# 5. Create Flask application
+# 3. Flask Server Setup
 app = Flask(__name__)
 
-CLASS_NAMES = ["class_0", "class_1"]
+CLASSES = ['cat', 'dog']
 
-image_transform = transforms.Compose([
-    transforms.Resize((224, 224)),
-    transforms.ToTensor(),
-    transforms.Normalize(
-        mean=[0.485, 0.456, 0.406],
-        std=[0.229, 0.224, 0.225]
+transform = T.Compose([
+    T.Resize((224, 224)),
+    T.ToTensor(),
+    T.Normalize(
+        [0.485, 0.456, 0.406],
+        [0.229, 0.224, 0.225]
     )
 ])
 
-# 6. Homepage
-@app.route("/", methods=["GET"])
-def home():
-    return "ResNet18 Image Classification API is Running Successfully!"
-
-# 7. Image prediction API
-@app.route("/predict", methods=["POST"])
+@app.route('/predict', methods=['POST'])
 def predict():
+    if 'file' not in request.files:
+        return jsonify({'error': 'No file'}), 400
 
-    if "file" not in request.files:
-        return jsonify({"error": "No image file was provided"}), 400
+    img = Image.open(
+        io.BytesIO(request.files['file'].read())
+    ).convert('RGB')
 
-    try:
-        image_bytes = request.files["file"].read()
+    tensor = transform(img).unsqueeze(0).to(device)
 
-        image = Image.open(
-            io.BytesIO(image_bytes)
-        ).convert("RGB")
+    with torch.no_grad():
+        out = traced_model(tensor)
+        idx = torch.argmax(out, dim=1).item()
 
-        input_tensor = image_transform(image).unsqueeze(0).to(device)
+    return jsonify({
+        'class_id': idx,
+        'label': CLASSES[idx]
+    })
 
-        with torch.no_grad():
-            output = traced_model(input_tensor)
-            predicted_index = torch.argmax(output, dim=1).item()
+if __name__ == '__main__':
+    print("Serving model on http://127.0.0.1:5000/predict...")
+    app.run(host='0.0.0.0', port=5000)
 
-        return jsonify({
-            "class_id": predicted_index,
-            "label": CLASS_NAMES[predicted_index]
-        })
-
-    except Exception as error:
-        return jsonify({"error": str(error)}), 400
-
-# 8. Start Flask server
-if __name__ == "__main__":
-    print("Flask API is running at http://127.0.0.1:5000")
-
-    app.run(
-        host="127.0.0.1",
-        port=5000,
-        debug=False
-    )
 
 HOW TO RUN IN VS CODE:
-1. Save as lab10.py.
-2. Open VS Code terminal.
-3. Run: python lab10.py
-4. The Flask server starts at http://127.0.0.1:5000
 
-HOW TO RUN IN JUPYTER:
-1. Start Jupyter using: jupyter notebook
-2. Create a new Python notebook.
-3. Paste the code into a code cell.
-4. Press Shift + Enter.
+1. Save the code as lab10.py.
+2. Open the folder containing lab10.py in VS Code.
+3. Open Terminal → New Terminal.
+4. Install the required libraries using the installation command above.
+5. Run:
+
+python lab10.py
+
+6. The Flask server will start on port 5000.
+7. The prediction endpoint is:
+
+http://127.0.0.1:5000/predict
+
+HOW TO RUN IN JUPYTER NOTEBOOK:
+
+1. Open the VS Code terminal.
+2. Start Jupyter Notebook:
+
+jupyter notebook
+
+3. Your browser will open with the Jupyter Notebook interface.
+4. Click New → Python 3 to create a notebook.
+5. Paste the Python code into a code cell.
+6. Press Shift + Enter to execute it.
 
 IMPORTANT NOTES:
-1. This is the replacement Practical 10 code you supplied.
-2. It uses randomly generated demonstration data, not a real labelled image dataset.
-3. The pretrained ResNet18 weights download automatically, so internet is required the first time.
-4. The Flask server is a long-running process. For Jupyter, it is generally easier to run this practical as a .py file in VS Code.
+
+1. If Jupyter is already installed, you do not need to install it again.
+2. If Jupyter is not installed, run this once in the terminal:
+
+pip install notebook
+
+3. The supplied code uses synthetic random data for demonstration. Replace X and y with a real labelled dataset for actual cat-and-dog classification.
+4. The pretrained ResNet18 weights download automatically the first time, so an internet connection is required.
+5. The Flask server keeps running to accept prediction requests. For practical deployment, running this code as a Python file in VS Code is recommended.
+6. To test the prediction endpoint, send an image file using a POST request with the form field name `file`.
